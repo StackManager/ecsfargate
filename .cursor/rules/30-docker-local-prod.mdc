@@ -1,0 +1,17 @@
+---
+description: Estándares para Dockerfiles multi-stage y Docker Compose (api, audit-service, web y postgres).
+globs: **/Dockerfile*,docker-compose*.yml
+alwaysApply: false
+---
+
+# Reglas Docker y Entorno Local
+
+## Dockerfiles Multi-Stage
+- Define stages explícitos (`base`, `dev`, `builder`, `prod`) para `apps/api`, `apps/audit-service` y `apps/web` (compilando `packages/observability` cuando aplique).
+- El stage `prod` debe usar imágenes mínimas (`alpine`), usuario **non-root** (`node` o `nginx` unprivileged), `HEALTHCHECK` coherente con `/health` o `/ready` y cero archivos `.env` o `devDependencies`.
+
+## Docker Compose (`local` y `prod` sim)
+- `docker-compose.dev.yml` es obligatorio para desarrollo diario con 4 servicios (`db`, `audit`, `api`, `web`):
+  - `db`: PostgreSQL 16 con volumen `pgdata` y `healthcheck` (`pg_isready`).
+  - `audit`, `api` y `web`: `target: dev`, bind mounts de código fuente y volumen anónimo para `node_modules` garantizando hot-reload inmediato (`nest start --watch` en NestJS y Vite HMR en React).
+- `docker-compose.prod.yml` valida localmente las 3 imágenes `target: prod` (`api`, `audit`, `web`) + `db` antes de subir a AWS ECR.

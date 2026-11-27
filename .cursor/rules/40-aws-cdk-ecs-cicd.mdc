@@ -1,0 +1,22 @@
+---
+description: Estándares para AWS CDK, ECS Fargate (api, audit-service, web), Service Connect, awslogs y GitHub Actions OIDC.
+globs: infra/**/*,.github/workflows/**/*
+alwaysApply: false
+---
+
+# Reglas AWS CDK, ECS Fargate, `awslogs` y CI/CD OIDC
+
+## Infraestructura Modular (CDK TypeScript)
+- Separa Stacks (`NetworkStack`, `WorkloadStack`, `GitHubOidcStack`) y Constructs (`EdgeAlbConstruct`, `FargateAppServiceConstruct`, `IDatabaseConstruct`).
+- `audit-service` es un servicio ECS **interno** (`attachToAlb: false`), sin Target Group ni regla en el ALB; accesible únicamente por `api` vía **ECS Service Connect** (`audit:4000`) y Security Group restringido al SG de `api`.
+- Aplica DIP para BD: `dev` (`EcsPostgresConstruct` con EFS cifrado, `desiredCount <= 1`, `minHealthyPercent: 0`, `maxHealthyPercent: 100`, Service Connect `db:5432`) y `prod` (`RdsPostgresConstruct`).
+
+## CloudWatch (`awslogs`), Estabilidad y Costos
+- Todas las Task Definitions deben configurar explícitamente `ecs.LogDrivers.awsLogs` apuntando a `LogGroup` dedicados (`/osecs/<env>/api`, `/osecs/<env>/audit`, `/osecs/<env>/web`, `/osecs/<env>/db`) con retención (`7` días `dev`, `14` días `prod`).
+- Activa **ECS Service Connect**, **Deployment Circuit Breaker** (`rollback: true`), `deregistrationDelay` corto (`15s-30s`) y **Application Auto Scaling**.
+- Etiqueta recursos (`Project: OsEcs`, `Environment: dev|prod`) y restringe `:5432` exclusivamente a los SG de `api` y `audit`.
+- Toda modificación en `infra/` requiere tests con `aws-cdk-lib/assertions` (validando `awslogs`, retención, aislamiento de `audit` y SGs) y `cdk synth`.
+
+## CI/CD y OIDC
+- Autentica GitHub Actions con AWS **exclusivamente vía OIDC** (`id-token: write`, `sts:AssumeRoleWithWebIdentity`). Prohibido usar `AWS_ACCESS_KEY_ID` estáticas.
+- `ci.yml` valida las 3 imágenes Docker (`api`, `audit`, `web`), `deploy.yml` publica las 3 imágenes en ECR y `scale-tasks.yml` escala `api | audit | web | db | all` bloqueando `db > 1`.

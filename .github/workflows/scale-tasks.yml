@@ -1,0 +1,102 @@
+name: Scale ECS Tasks
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target AWS environment
+        required: true
+        type: choice
+        default: dev
+        options:
+          - dev
+          - prod
+      service:
+        description: Target ECS service
+        required: true
+        type: choice
+        default: api
+        options:
+          - api
+          - audit
+          - web
+          - db
+          - all
+      desired_count:
+        description: Desired task count (0 to 10; db is capped at 1)
+        required: true
+        type: number
+        default: 1
+      wait_for_stable:
+        description: Wait until ECS tasks stabilize
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  scale:
+    name: Scale ${{ inputs.service }} in ${{ inputs.environment }} to ${{ inputs.desired_count }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      CLUSTER: osecs-${{ inputs.environment }}-cluster
+
+    steps:
+      - name: Validate task count guardrails
+        run: |
+          count="${{ inputs.desired_count }}"
+          if [ "$count" -lt 0 ] || [ "$count" -gt 10 ]; then
+            echo "desired_count must be between 0 and 10"
+            exit 1
+          fi
+          if [ "${{ inputs.service }}" = "db" ] && [ "$count" -gt 1 ]; then
+            echo "GUARDRAIL: ECS PostgreSQL on EFS cannot run with desired_count > 1."
+            exit 1
+          fi
+
+      - name: Authenticate to AWS via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Update ECS desired count
+        run: |
+          TARGET_ENV="${{ inputs.environment }}"
+          COUNT="${{ inputs.desired_count }}"
+          SERVICE="${{ inputs.service }}"
+          UPDATED=""
+
+          scale_one() {
+            svc_name="osecs-${TARGET_ENV}-$1"
+            svc_count="$2"
+            if aws ecs describe-services --cluster "${CLUSTER}" --services "$svc_name" --query 'services[0].status' --output text | grep -q "ACTIVE"; then
+              aws ecs update-service --cluster "${CLUSTER}" --service "$svc_name" --desired-count "$svc_count" >/dev/null
+              echo "Updated $svc_name -> desiredCount=$svc_count"
+              UPDATED="$UPDATED $svc_name"
+            else
+              echo "Skipping $svc_name (not active in ${CLUSTER})"
+            fi
+          }
+
+          if [ "$SERVICE" = "all" ]; then
+            scale_one "web" "$COUNT"
+            scale_one "api" "$COUNT"
+            scale_one "audit" "$COUNT"
+            DB_COUNT="$COUNT"
+            if [ "$DB_COUNT" -gt 1 ]; then
+              DB_COUNT=1
+            fi
+            scale_one "db" "$DB_COUNT"
+          else
+            scale_one "$SERVICE" "$COUNT"
+          fi
+
+          if [ "${{ inputs.wait_for_stable }}" = "true" ] && [ -n "$UPDATED" ]; then
+            aws ecs wait services-stable --cluster "${CLUSTER}" --services $UPDATED
+          fi

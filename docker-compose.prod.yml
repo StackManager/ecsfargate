@@ -1,0 +1,80 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-osecs}
+      POSTGRES_USER: ${POSTGRES_USER:-osecs}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-osecs_local_pass}
+    volumes:
+      - pgdata_prod_sim:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-osecs} -d ${POSTGRES_DB:-osecs}']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  audit:
+    build:
+      context: .
+      dockerfile: apps/audit-service/Dockerfile
+      target: prod
+    environment:
+      PORT: 4000
+      APP_ENV: prod-sim
+      APP_VERSION: ${APP_VERSION:-0.1.0}
+      LOG_LEVEL: info
+      ENABLE_FAULT_INJECTION: 'false'
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-osecs}
+      DB_USER: ${POSTGRES_USER:-osecs}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-osecs_local_pass}
+      DB_SSL: 'false'
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: prod
+    environment:
+      PORT: 3000
+      APP_ENV: prod-sim
+      APP_VERSION: ${APP_VERSION:-0.1.0}
+      LOG_LEVEL: info
+      CORS_ORIGIN: http://localhost:8080
+      AUDIT_SERVICE_URL: http://audit:4000
+      AUDIT_TIMEOUT_MS: 1500
+      ENABLE_FAULT_INJECTION: 'false'
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-osecs}
+      DB_USER: ${POSTGRES_USER:-osecs}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-osecs_local_pass}
+      DB_SSL: 'false'
+    ports:
+      - '3000:3000'
+    depends_on:
+      db:
+        condition: service_healthy
+      audit:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      target: prod
+    environment:
+      API_BASE_URL: http://localhost:3000
+      APP_ENV: prod-sim
+    ports:
+      - '8080:8080'
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata_prod_sim:

@@ -1,0 +1,25 @@
+---
+description: Estándares para los 2 microservicios backend (apps/api y apps/audit-service) y packages/observability.
+globs: apps/api/**/*,apps/audit-service/**/*,packages/observability/**/*
+alwaysApply: false
+---
+
+# Reglas Backend Microservicios NestJS y Observabilidad (`api`, `audit-service`, `observability`)
+
+## Arquitectura en Capas (NestJS Modular + DI)
+- Usa **NestJS** (`experimentalDecorators: true`, `emitDecoratorMetadata: true`) manteniendo separación estricta en `apps/api` y `apps/audit-service`:
+  - `domain/`: entidades y puertos (`Symbol` tokens + interfaces `TaskRepository`, `AuditClient`, `ReadinessProbe`). Sin imports de `@nestjs/*`, Zod o `pg`.
+  - `application/`: servicios `@Injectable()` con `@Inject(TOKEN)` por constructor (incluyendo el logger estructurado).
+  - `infrastructure/`: `DatabaseModule` (`OnApplicationShutdown`), PostgreSQL (`pg.Pool`), `HttpAuditClient` (Service Connect con timeout `AbortController`) e implementaciones en memoria.
+  - `presentation/`: controllers NestJS, `CorrelationIdMiddleware`, `HttpLoggingInterceptor`, `GlobalExceptionFilter`, `ZodValidationPipe`.
+
+## Logs Estructurados (`awslogs`) e Inyección de Fallos
+- Usa exclusivamente el logger Pino de `packages/observability` (JSON de una línea en `stdout`). Prohibido `console.log`/`console.error`.
+- Campos obligatorios en logs relevantes: `service`, `env`, `hostname`, `correlationId`, `operation`, `statusCode`, `errorCode`, `durationMs`.
+- `apps/api` propaga `x-correlation-id` a `apps/audit-service` (`http://audit:4000`) y devuelve `502` (`UPSTREAM_AUDIT_FAILED`) o `504` (`UPSTREAM_AUDIT_TIMEOUT`) si `audit-service` falla o excede timeout.
+- Toda simulación de errores requiere `ENABLE_FAULT_INJECTION=true` (deshabilitada por defecto en `prod`).
+
+## Estabilidad y Testing
+- Expón `GET /health` y `GET /ready` (`SELECT 1` en PostgreSQL) en ambos microservicios.
+- Configura `pg.Pool` con `max`, `idleTimeoutMillis`, `connectionTimeoutMillis`, reintento inicial y **Graceful Shutdown** (`app.enableShutdownHooks()` + `pool.end()`).
+- Cubre unit tests (repositorios/clientes en memoria) y route tests con `@nestjs/testing` + `supertest` incluyendo propagación de errores `502`/`504` y `correlationId`.

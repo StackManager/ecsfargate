@@ -1,0 +1,22 @@
+---
+description: Estándares para el Frontend React + Vite + TypeScript en apps/web.
+globs: apps/web/**/*
+alwaysApply: false
+---
+
+# Reglas Frontend Web (`apps/web`)
+
+## Diseño Modular
+- Separa claramente:
+  - `config/runtimeConfig.ts`: lectura de configuración.
+  - `services/`: `HttpClient` y llamadas tipadas a la API (sin `fetch` directo dentro de componentes).
+  - `hooks/`: manejo de estado y efectos.
+  - `components/`: componentes de presentación pequeños (`ClusterStatusCard`, `ChaosLabCard`, `TaskForm`, `TaskList`).
+
+## Configuración en Runtime y Trazabilidad de Errores
+- Lee siempre primero `window.__APP_CONFIG__` (inyectado al arrancar Nginx) con fallback a `import.meta.env.VITE_API_BASE_URL` en local.
+- Extrae `correlationId`, `errorCode` y `statusCode` de las respuestas/errores HTTP y muéstralos en la UI (con botón para copiar `correlationId`) para poder diagnosticar en CloudWatch Logs Insights.
+
+## Calidad y Tests
+- Toda lógica de UI o componente interactivo debe contar con pruebas en **Vitest + React Testing Library**, mockeando `services/` (incluyendo tests para el panel de errores y `correlationId`).
+- Verifica siempre `lint`, `typecheck`, `test` y `build` antes de cerrar cambios en `apps/web`.

@@ -1,0 +1,30 @@
+---
+description: Reglas globales de OsEcs: flujo paso a paso por blueprints, principios SOLID, observabilidad JSON, idioma y gates de calidad.
+alwaysApply: true
+---
+
+# Reglas Core de OsEcs (SOLID y Flujo por Blueprints)
+
+## 1. Metodología y Stack Obligatorio
+- **Stack obligatorio:** Backend en **NestJS** (`apps/api` y `apps/audit-service`) y Frontend en **React** (`apps/web`), con TypeScript estricto.
+- Sigue estrictamente el orden de los blueprints en `docs/` (`01` -> `08`; `09` es la fase futura de endurecimiento con subredes 3 capas, NATs, VPC Endpoints y RDS Proxy). No implementes fases futuras sin validar primero la fase actual.
+- Documentación, comentarios explicativos ("el porqué") y comunicación en **español claro**.
+- Código, identificadores, nombres de archivos, rutas y comandos en **inglés técnico**.
+
+## 2. Principios SOLID y Modularidad
+- **S (Responsabilidad Única):** Separa rutas HTTP/UI, lógica de aplicación, clientes entre microservicios, acceso a datos y configuración. No mezcles SQL ni `fetch` dentro de UI o controladores HTTP.
+- **O (Abierto/Cerrado):** Usa configuración declarativa (`environments.ts`, mapas de escenarios) para soportar nuevos entornos o variantes sin reescribir lógica existente.
+- **L (Sustitución de Liskov):** Cualquier implementación de un puerto (`InMemoryTaskRepository` vs `PostgresTaskRepository`) debe respetar el mismo contrato de retorno y errores.
+- **I (Segregación de Interfaces):** Define interfaces pequeñas y enfocadas (`ReadinessProbe`, `AuditClient`, `TaskRepository`).
+- **D (Inversión de Dependencias):** Los servicios de aplicación y constructs CDK reciben abstracciones por constructor/props, nunca instancian dependencias concretas internamente.
+- **Cero duplicación:** Comparte el logger y trazabilidad en `packages/observability` y parametriza constructs en CDK.
+
+## 3. Observabilidad Obligatoria en Microservicios
+- Prohibido `console.log` en runtime de microservicios: usa el logger JSON estructurado (`packages/observability`) para CloudWatch `awslogs`.
+- Propaga `x-correlation-id` de punta a punta entre `web`, `apps/api` y `apps/audit-service`.
+
+## 4. Gates Obligatorios de Calidad
+Antes de dar por terminada cualquier tarea o fase de código:
+1. Sin `any` implícitos ni supresiones injustificadas (`@ts-ignore`, `eslint-disable`).
+2. Ejecutar y validar en verde: `format:check`, `lint`, `typecheck`, `test` y `build` del workspace afectado.
+3. Nunca commitear ni hardcodear secretos, tokens, `.env` ni claves IAM.
